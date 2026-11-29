@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.20.0](https://github.com/stablebox/StableBar/compare/v0.19.0...v0.20.0) (2026-11-29)
+
+### Features
+
+* animate widgets that a profile shows or hides ([#948](https://github.com/stablebox/StableBar/issues/948)) by @M4n0x ([eec8544](https://github.com/stablebox/StableBar/commit/eec8544b747cb2a6e79aacf8810970fbd5e16fc3)), closes [#947](https://github.com/stablebox/StableBar/issues/947) [#947](https://github.com/stablebox/StableBar/issues/947)
+* log quit causes and show unexpected quits in Status ([#953](https://github.com/stablebox/StableBar/issues/953)) by @M4n0x ([ea5a64e](https://github.com/stablebox/StableBar/commit/ea5a64ed24e67f835a318b6c789cdb73d96caf78)), closes [#952](https://github.com/stablebox/StableBar/issues/952)
+
+### Bug Fixes
+
+* choose a submenu item opened from the App menus tray ([#944](https://github.com/stablebox/StableBar/issues/944)) by @MaHofseth ([add49b0](https://github.com/stablebox/StableBar/commit/add49b00e73cc168d44008091f2b74f4195187bb)), closes [#942](https://github.com/stablebox/StableBar/issues/942)
+* draw borders in whole pixels so they keep every edge on 1x screens ([#934](https://github.com/stablebox/StableBar/issues/934)) by @M4n0x ([8590fcd](https://github.com/stablebox/StableBar/commit/8590fcdd337d82ef1b71af6ebfd7f4bedc02856b)), closes [#933](https://github.com/stablebox/StableBar/issues/933) [#933](https://github.com/stablebox/StableBar/issues/933)
+* keep a package version installed when its folder is hidden ([#962](https://github.com/stablebox/StableBar/issues/962)) by @M4n0x ([2d97d15](https://github.com/stablebox/StableBar/commit/2d97d153865bb3312025e40f963a1152b66a4572)), closes [#961](https://github.com/stablebox/StableBar/issues/961)
+* keep the Sound details open and smooth when picking a device ([#931](https://github.com/stablebox/StableBar/issues/931)) by @M4n0x ([df96453](https://github.com/stablebox/StableBar/commit/df964530893ced94a4ce1a7e1a5a747e64bd849b)), closes [#928](https://github.com/stablebox/StableBar/issues/928) [#928](https://github.com/stablebox/StableBar/issues/928)
+* keep windows clear of the bar after a double-click fills them ([#936](https://github.com/stablebox/StableBar/issues/936)) by @M4n0x ([c1478d1](https://github.com/stablebox/StableBar/commit/c1478d154e1250a474a829848fee77a7773eb77e)), closes [#935](https://github.com/stablebox/StableBar/issues/935) [#935](https://github.com/stablebox/StableBar/issues/935)
+* leave the keyboard with the app while StableBar shows its menus ([#943](https://github.com/stablebox/StableBar/issues/943)) by @MaHofseth ([abc1c4f](https://github.com/stablebox/StableBar/commit/abc1c4f3554e5b6b7bc50872407108c7440991e4)), closes [#941](https://github.com/stablebox/StableBar/issues/941)
+* play an app's first sound at its mixer volume ([#899](https://github.com/stablebox/StableBar/issues/899)) by @M4n0x ([2c38350](https://github.com/stablebox/StableBar/commit/2c3835065407b66c440ff297afc4a8242b27ebfb)), closes [#897](https://github.com/stablebox/StableBar/issues/897) [#897](https://github.com/stablebox/StableBar/issues/897)
+* show a turned-off widget's last output when it comes back ([#950](https://github.com/stablebox/StableBar/issues/950)) by @M4n0x ([6776fcb](https://github.com/stablebox/StableBar/commit/6776fcba338dc04f6da774a03eb95dc554b41686)), closes [#949](https://github.com/stablebox/StableBar/issues/949) [#949](https://github.com/stablebox/StableBar/issues/949)
+* show Countdown and Join in Settings after picking it ([#940](https://github.com/stablebox/StableBar/issues/940)) by @MaHofseth ([6ecaa72](https://github.com/stablebox/StableBar/commit/6ecaa72b914ae0d656eced64f2b88b5ac76c9d78))
+* stop offering a package update that is already installed ([#956](https://github.com/stablebox/StableBar/issues/956)) by @M4n0x ([4592ebc](https://github.com/stablebox/StableBar/commit/4592ebcdfad04b113b0ea58001e5d49cdec462be))
+
 ## [0.19.0](https://github.com/stablebox/StableBar/compare/v0.18.0...v0.19.0) (2026-11-25)
 
 ### Features

@@ -189,7 +189,7 @@ Widgets and text, field and symbol blocks accept `transition`, so changed text a
 
 Set `hoverLayout` to show extra blocks when the pointer rests on a widget. It uses the same blocks as `layout` and `popup`, including sliders. They open in a [tooltip](widgets.md#tooltips) under the widget, drawn like a popup, after the same hover delay as other tooltips, and open and close with the bar's popup [motion](#animation). Move the pointer into the tooltip to use them. It stays open while you drag a slider and closes once the pointer leaves both the tooltip and the widget.
 
-With `bar.inlineHoverControls` (**Open hover controls inline** in **Settings → General → Hover**, off by default), the controls open beside the widget instead, as soon as the pointer enters it. On the right of the bar, they open to the left so the widget stays under the pointer. Neighboring widgets move aside, and a slider stays open while you drag it. Motion follows the widget's `animation` and respects Reduce Motion.
+With `bar.inlineHoverControls` (**Open hover controls inline** in **Settings → General → Hover**, off by default), the controls open beside the widget instead, as soon as the pointer enters it. On the right of the bar, they open to the left so the widget stays under the pointer. Neighboring widgets move aside, and a slider stays open while you drag it or while the pointer is just off the widget. Motion follows the widget's `animation` and respects Reduce Motion.
 
 ```json
 "hoverLayout": {

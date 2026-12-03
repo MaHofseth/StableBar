@@ -24,12 +24,13 @@ final class MenuBarAppearance: NSObject {
 
     /// `BarDisplay.id` follows the screens' order, so once screens change, a remembered look could belong to another one.
     @objc private func screensChanged() {
-        schemes = [:]
+        if !schemes.isEmpty { schemes = [:] }
         windowChanged()
     }
 
     func record(_ appearance: NSAppearance, on displayID: Int) {
-        schemes[displayID] = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        let next: ColorScheme = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        if schemes[displayID] != next { schemes[displayID] = next }
     }
 
     /// The appearance can change a moment before the window moves to its new display, so both are read on the next turn.

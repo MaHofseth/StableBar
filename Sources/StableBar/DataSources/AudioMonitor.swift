@@ -67,6 +67,17 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         return output
     }
 
+    /// Reads only the default device's mute state without enumerating processes or devices.
+    static func isMuted(input: Bool) -> Bool? {
+        guard let device = try? defaultDevice(input: input), device != kAudioObjectUnknown else { return nil }
+        let scope = input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var muted: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &muted) == noErr else { return nil }
+        return muted != 0
+    }
+
     /// `output` with a `temporary` that shows its volume for a moment when its volume or mute state
     /// differs from `previous`'s, as `volumeChange` reports them. The volume is empty while muted or
     /// without a volume control. The first read shows nothing.

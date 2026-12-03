@@ -98,9 +98,11 @@ func processLists(_ samples: [ProcessSample], cpu: [pid_t: Double], apps: [Strin
         row.cpu += cpu[sample.pid] ?? 0
         rows[key] = row
     }
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .memory
     let fields = { (row: Row) in
         ["name": row.name, "pid": String(row.pid), "path": row.path, "cpu": String(Int(row.cpu * 100)),
-         "memory": ByteCountFormatter.string(fromByteCount: Int64(row.memory), countStyle: .memory)]
+         "memory": formatter.string(fromByteCount: Int64(row.memory))]
     }
     return ["memory": rows.values.sorted { $0.memory != $1.memory ? $0.memory > $1.memory : $0.name < $1.name }.prefix(count).map(fields),
             "cpu": rows.values.sorted { $0.cpu != $1.cpu ? $0.cpu > $1.cpu : $0.name < $1.name }.prefix(count).map(fields)]
@@ -115,6 +117,7 @@ actor ProcessMetrics {
     }()
     private var times: [pid_t: UInt64] = [:]
     private var time: ContinuousClock.Instant?
+    private var resolvedBundlePaths: [URL: String] = [:]
 
     func lists(count: Int) -> [String: [[String: String]]] {
         var size = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), nil, 0)
@@ -141,9 +144,21 @@ actor ProcessMetrics {
         }
         times = Dictionary(samples.map { ($0.pid, $0.cpuTime) }) { first, _ in first }
         time = now
-        let apps = Dictionary(NSWorkspace.shared.runningApplications.compactMap { app in
-            app.bundleURL.map { ($0.resolvingSymlinksInPath().path, (pid: app.processIdentifier, name: app.localizedName ?? $0.deletingPathExtension().lastPathComponent)) }
-        }) { first, _ in first }
+        var apps: [String: (pid: pid_t, name: String)] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            guard let url = app.bundleURL else { continue }
+            let resolved: String
+            if let cached = resolvedBundlePaths[url] {
+                resolved = cached
+            } else {
+                if resolvedBundlePaths.count >= 512 { resolvedBundlePaths.removeAll(keepingCapacity: true) }
+                resolved = url.resolvingSymlinksInPath().path
+                resolvedBundlePaths[url] = resolved
+            }
+            if apps[resolved] == nil {
+                apps[resolved] = (pid: app.processIdentifier, name: app.localizedName ?? url.deletingPathExtension().lastPathComponent)
+            }
+        }
         return processLists(samples, cpu: cpu, apps: apps, count: count)
     }
 }

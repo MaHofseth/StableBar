@@ -71,7 +71,8 @@ final class MenuBarItemMirror {
         let drawn = frames.filter { !collapsed.contains($0.key) }
         guard let frame = drawn.values.first else { return [:] }
         let point = CGPoint(x: frame.midX, y: frame.midY)
-        let current = currentWindowFrames(listing.windows.map(\.id))
+        let windowIDs = listing.windows.map(\.id)
+        let current = (try? await BlockingWork.run { currentWindowFrames(windowIDs) }) ?? [:]
         var effects = listing.handle(.refresh(point: point, current: current, at: Date()))
         while !effects.isEmpty {
             switch effects.removeFirst() {
@@ -108,12 +109,16 @@ final class MenuBarItemMirror {
         configuration.height = Int(window.frame.height * scale)
         configuration.showsCursor = false
         configuration.backgroundColor = .clear
+        let windowOrigin = window.frame.origin
         guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) else { return nil }
-        return frames.compactMapValues { frame in
-            let rect = frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
-                .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
-            return image.cropping(to: rect).flatMap { MenuBarItemImage(copying: $0, scale: scale) }
-        }
+        guard let processed = try? await BlockingWork.run({
+            frames.compactMapValues { frame -> ProcessedMenuBarItemImage? in
+                let rect = frame.offsetBy(dx: -windowOrigin.x, dy: -windowOrigin.y)
+                    .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+                return image.cropping(to: rect).flatMap { ProcessedMenuBarItemImage(copying: $0, scale: scale) }
+            }
+        }) else { return nil }
+        return processed.mapValues(MenuBarItemImage.init)
     }
 }
 
@@ -173,6 +178,24 @@ struct MenuBarItemImage: Equatable {
 
     /// Nil when `source` holds nothing, as for an item macOS isn't drawing.
     init?(copying source: CGImage, scale: CGFloat) {
+        guard let processed = ProcessedMenuBarItemImage(copying: source, scale: scale) else { return nil }
+        self.init(processed)
+    }
+
+    fileprivate init(_ processed: ProcessedMenuBarItemImage) {
+        image = NSImage(cgImage: processed.cgImage, size: processed.size)
+        image.isTemplate = processed.isTemplate
+        pixels = processed.pixels
+    }
+}
+
+private struct ProcessedMenuBarItemImage: @unchecked Sendable {
+    let cgImage: CGImage
+    let pixels: Data
+    let size: NSSize
+    let isTemplate: Bool
+
+    init?(copying source: CGImage, scale: CGFloat) {
         let width = source.width, height = source.height
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let format = CGImageAlphaInfo.premultipliedLast.rawValue
@@ -184,17 +207,23 @@ struct MenuBarItemImage: Equatable {
         let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
         // With Reduce transparency the copy holds the menu bar's opaque background. When the corners are one opaque
         // color, take it out: each pixel keeps the least opacity that draws it over that color.
-        let corners = [0, width - 1, (height - 1) * width, height * width - 1].map { $0 * 4 }
-        let backdrop = (0..<4).map { bytes[$0] }
-        if backdrop[3] == 255, corners.allSatisfy({ corner in (0..<4).allSatisfy { bytes[corner + $0] == backdrop[$0] } }) {
+        let b0 = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3]
+        let c1 = (width - 1) * 4, c2 = (height - 1) * width * 4, c3 = (height * width - 1) * 4
+        if b3 == 255,
+           bytes[c1] == b0 && bytes[c1 + 1] == b1 && bytes[c1 + 2] == b2 && bytes[c1 + 3] == b3,
+           bytes[c2] == b0 && bytes[c2 + 1] == b1 && bytes[c2 + 2] == b2 && bytes[c2 + 3] == b3,
+           bytes[c3] == b0 && bytes[c3 + 1] == b1 && bytes[c3 + 2] == b2 && bytes[c3 + 3] == b3 {
+            let d0 = Double(b0), d1 = Double(b1), d2 = Double(b2)
+            let channelAlpha = { (value: Double, base: Double) -> Double in
+                value > base ? (value - base) / (255 - base) : value < base ? (base - value) / base : 0
+            }
             for pixel in stride(from: 0, to: width * height * 4, by: 4) {
-                let alpha = (0..<3).map { channel in
-                    let value = Double(bytes[pixel + channel]), base = Double(backdrop[channel])
-                    return value > base ? (value - base) / (255 - base) : value < base ? (base - value) / base : 0
-                }.max()!
-                for channel in 0..<3 {
-                    bytes[pixel + channel] = UInt8((Double(bytes[pixel + channel]) - (1 - alpha) * Double(backdrop[channel])).rounded())
-                }
+                let v0 = Double(bytes[pixel]), v1 = Double(bytes[pixel + 1]), v2 = Double(bytes[pixel + 2])
+                let alpha = max(channelAlpha(v0, d0), max(channelAlpha(v1, d1), channelAlpha(v2, d2)))
+                let inv = 1 - alpha
+                bytes[pixel] = UInt8((v0 - inv * d0).rounded())
+                bytes[pixel + 1] = UInt8((v1 - inv * d1).rounded())
+                bytes[pixel + 2] = UInt8((v2 - inv * d2).rounded())
                 bytes[pixel + 3] = UInt8((alpha * 255).rounded())
             }
         }
@@ -203,18 +232,19 @@ struct MenuBarItemImage: Equatable {
         }
         var left = width, right = -1, solid = 0, colored = 0, light = 0.0, opacity = 0.0
         for y in 0..<height {
+            let row = y * width
             for x in 0..<width {
-                let pixel = (y * width + x) * 4
+                let pixel = (row + x) * 4
                 let alpha = Int(bytes[pixel + 3])
                 guard alpha > 12 else { continue }
-                left = min(left, x)
-                right = max(right, x)
+                if x < left { left = x }
+                if x > right { right = x }
                 light += brightness(pixel)
                 opacity += Double(alpha)
                 guard alpha > 64 else { continue }
-                let channels = [Int(bytes[pixel]), Int(bytes[pixel + 1]), Int(bytes[pixel + 2])]
+                let r = Int(bytes[pixel]), g = Int(bytes[pixel + 1]), b = Int(bytes[pixel + 2])
                 solid += 1
-                if channels.max()! - channels.min()! > alpha / 5 { colored += 1 }
+                if max(r, max(g, b)) - min(r, min(g, b)) > alpha / 5 { colored += 1 }
             }
         }
         guard right >= left else { return nil }
@@ -238,8 +268,9 @@ struct MenuBarItemImage: Equatable {
               let trimmed = CGImage(width: trimmedWidth, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: trimmedWidth * 4,
                                     space: space, bitmapInfo: CGBitmapInfo(rawValue: format), provider: provider, decode: nil,
                                     shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-        image = NSImage(cgImage: trimmed, size: NSSize(width: CGFloat(trimmedWidth) / scale, height: CGFloat(height) / scale))
-        image.isTemplate = isTemplate
+        cgImage = trimmed
+        size = NSSize(width: CGFloat(trimmedWidth) / scale, height: CGFloat(height) / scale)
+        self.isTemplate = isTemplate
         self.pixels = pixels
     }
 }

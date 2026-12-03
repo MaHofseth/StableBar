@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// What a widget shows: its text and icon, and the fields its layout blocks read, which add
 /// `text` and `icon` to the output's own fields.
@@ -21,15 +22,10 @@ extension WidgetConfiguration {
         case let .text(value):
             text = value
         case let .clock(format):
-            let formatter = DateFormatter()
-            formatter.dateFormat = format
-            formatter.timeZone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent
-            text = formatter.string(from: date)
-            let parts = Self.clockFormatParts(format)
-            formatter.dateFormat = parts.date
-            fields["date"] = formatter.string(from: date)
-            formatter.dateFormat = parts.time
-            fields["time"] = formatter.string(from: date)
+            let formatted = ClockFormatterCache.shared.format(date, format: format, timeZoneID: timeZone)
+            text = formatted.text
+            fields["date"] = formatted.date
+            fields["time"] = formatted.time
         case .activeApp:
             text = activeApp ?? "Desktop"
         case .controlCenter, .menuBarItems:
@@ -55,7 +51,7 @@ extension WidgetConfiguration {
     /// to its last, with the literal text that touches its end, such as `分`; the date is the rest, without the spaces between it and the time and the quoted text there that
     /// touches the time or stands apart from the date, such as `'T'` or ` 'at' `. Quoted text that touches the date, such
     /// as `'日'`, is part of it.
-    private static func clockFormatParts(_ format: String) -> (date: String, time: String) {
+    fileprivate static func clockFormatParts(_ format: String) -> (date: String, time: String) {
         var quote: String.Index?
         var quotes: [Range<String.Index>] = []
         var time: Range<String.Index>?
@@ -202,5 +198,52 @@ extension WidgetLabel {
         if let text = fields["text"] { label.text = text }
         if let icon = fields["icon"] { label.icon = icon.isEmpty ? nil : icon }
         return label
+    }
+}
+
+private final class ClockFormatterCache: @unchecked Sendable {
+    private struct Key: Hashable {
+        let format: String
+        let timeZoneID: String?
+    }
+
+    private struct Entry {
+        let full: DateFormatter
+        let date: DateFormatter
+        let time: DateFormatter
+    }
+
+    static let shared = ClockFormatterCache()
+    private let cache = OSAllocatedUnfairLock<[Key: Entry]>(uncheckedState: [:])
+
+    private init() {
+        for name in [NSLocale.currentLocaleDidChangeNotification, Notification.Name.NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.cache.withLock { $0.removeAll(keepingCapacity: true) }
+            }
+        }
+    }
+
+    func format(_ date: Date, format: String, timeZoneID: String?) -> (text: String, date: String, time: String) {
+        let key = Key(format: format, timeZoneID: timeZoneID)
+        return cache.withLock { entries in
+            let entry: Entry
+            if let cached = entries[key] {
+                entry = cached
+            } else {
+                if entries.count >= 64 { entries.removeAll(keepingCapacity: true) }
+                let timeZone = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent
+                let parts = WidgetConfiguration.clockFormatParts(format)
+                let make = { (pattern: String) -> DateFormatter in
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = pattern
+                    formatter.timeZone = timeZone
+                    return formatter
+                }
+                entry = Entry(full: make(format), date: make(parts.date), time: make(parts.time))
+                entries[key] = entry
+            }
+            return (entry.full.string(from: date), entry.date.string(from: date), entry.time.string(from: date))
+        }
     }
 }

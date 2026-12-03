@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 struct HexColor: Decodable, Equatable, Sendable {
@@ -41,14 +42,24 @@ struct HexColor: Decodable, Equatable, Sendable {
         return hex.count == 6 ? (value << 8) | 0xff : value
     }
 
+    private static let dynamicColorCache = OSAllocatedUnfairLock<[UInt64: NSColor]>(initialState: [:])
+
     var color: Color {
         guard light != dark else { return HexColor.color(light) }
         let light = light, dark = dark
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            let rgba = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat(rgba >> 24) / 255, green: CGFloat((rgba >> 16) & 0xff) / 255,
-                           blue: CGFloat((rgba >> 8) & 0xff) / 255, alpha: CGFloat(rgba & 0xff) / 255)
-        })
+        let key = (UInt64(light) << 32) | UInt64(dark)
+        let nsColor = HexColor.dynamicColorCache.withLock { cache -> NSColor in
+            if let cached = cache[key] { return cached }
+            if cache.count >= 512 { cache.removeAll(keepingCapacity: true) }
+            let created = NSColor(name: nil) { appearance in
+                let rgba = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+                return NSColor(srgbRed: CGFloat(rgba >> 24) / 255, green: CGFloat((rgba >> 16) & 0xff) / 255,
+                               blue: CGFloat((rgba >> 8) & 0xff) / 255, alpha: CGFloat(rgba & 0xff) / 255)
+            }
+            cache[key] = created
+            return created
+        }
+        return Color(nsColor: nsColor)
     }
 
     private static func color(_ rgba: UInt32) -> Color {
@@ -402,8 +413,11 @@ private struct StyledShadow: ViewModifier {
         // Without an appearance, a clear shadow keeps the view structure: switching branches would rebuild the content.
         // NSView.cacheDisplay, which draws offscreen snapshots, turns a shadow's vertical offset upside down.
         let y = appearance?.shadowOffsetY ?? 0
-        content.shadow(color: appearance?.shadowColor ?? .clear, radius: appearance?.shadowRadius ?? 0,
-                       x: appearance?.shadowOffsetX ?? 0, y: offscreen ? -y : y)
+        let hasShadow = appearance?.hasShadow == true
+        content.shadow(color: hasShadow ? (appearance?.shadowColor ?? .clear) : .clear,
+                       radius: hasShadow ? (appearance?.shadowRadius ?? 0) : 0,
+                       x: hasShadow ? (appearance?.shadowOffsetX ?? 0) : 0,
+                       y: hasShadow ? (offscreen ? -y : y) : 0)
     }
 }
 
@@ -430,6 +444,7 @@ struct WidgetAppearance {
     let width: CGFloat?
     let shadowRadius: Double
     let shadowColor: Color
+    let hasShadow: Bool
     let shadowOffsetX: Double
     let shadowOffsetY: Double
     let shadowFrom: ShadowSource
@@ -450,7 +465,9 @@ struct WidgetAppearance {
         spacing = style.spacing ?? defaults.spacing ?? 6
         width = (style.width ?? defaults.width).map { CGFloat($0) }
         shadowRadius = style.shadowRadius ?? defaults.shadowRadius ?? 2
-        shadowColor = (style.shadowColor ?? defaults.shadowColor)?.color ?? .clear
+        let resolvedShadowColor = style.shadowColor ?? defaults.shadowColor
+        shadowColor = resolvedShadowColor?.color ?? .clear
+        hasShadow = resolvedShadowColor != nil
         shadowOffsetX = style.shadowOffsetX ?? defaults.shadowOffsetX ?? 0
         shadowOffsetY = style.shadowOffsetY ?? defaults.shadowOffsetY ?? 1
         shadowFrom = style.shadowFrom ?? defaults.shadowFrom ?? .content
@@ -963,6 +980,8 @@ struct Configuration: Decodable, Sendable {
             throw ConfigurationCompositionError.widgetOverrideID(id)
         }
         let definitions = try values.decode([[String: ConfigurationValue]].self, forKey: .widgets)
+        let widgetEncoder = JSONEncoder()
+        let widgetDecoder = JSONDecoder()
         widgets = try definitions.map { definition in
             var expanded = try expandWidgetTemplate(definition, templates: templates)
             if let id = expanded["id"], let properties = overrides[try id.decoded(String.self)] {
@@ -971,7 +990,7 @@ struct Configuration: Decodable, Sendable {
             let id = expanded["id"].flatMap { try? $0.decoded(String.self) } ?? "?"
             do {
                 var widget = try NewerConfiguration.$path.withValue(["widgets", id]) {
-                    try JSONDecoder().decode(WidgetConfiguration.self, from: JSONEncoder().encode(expanded))
+                    try widgetDecoder.decode(WidgetConfiguration.self, from: widgetEncoder.encode(expanded))
                 }
                 if widget.content == .workspaces {
                     widget.workspace = try NewerConfiguration.$path.withValue(["widgets", id, "workspace"]) {
@@ -1096,14 +1115,20 @@ struct Configuration: Decodable, Sendable {
 
     private func widgets(on kind: ScreenKind) -> [WidgetConfiguration] {
         guard let layout = screenLayouts[kind.rawValue] else { return widgets }
-        let listed = WidgetPosition.allCases.flatMap { position in
-            (layout[position.rawValue] ?? []).compactMap { id in widgets.first { $0.id == id } }.map { widget in
-                var widget = widget
+        let byID = Dictionary(widgets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var listed: [WidgetConfiguration] = []
+        listed.reserveCapacity(widgets.count)
+        var listedIDs: Set<String> = []
+        listedIDs.reserveCapacity(widgets.count)
+        for position in WidgetPosition.allCases {
+            for id in layout[position.rawValue] ?? [] {
+                guard var widget = byID[id] else { continue }
                 widget.position = position
-                return widget
+                listed.append(widget)
+                listedIDs.insert(id)
             }
         }
-        let unlisted = widgets.filter { widget in !listed.contains { $0.id == widget.id } }
+        let unlisted = widgets.filter { !listedIDs.contains($0.id) }
         return WidgetGroupConfiguration.joining(listed + unlisted, groups: groups)
     }
 }

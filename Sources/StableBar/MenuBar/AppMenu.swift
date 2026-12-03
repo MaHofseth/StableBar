@@ -272,8 +272,10 @@ final class AppMenu: NSObject {
         let items = await foundMenuBarItems(apps: Array(apps.keys),
                                             agent: apps.values.first { $0.bundleIdentifier == menuBarAgentID }?.processIdentifier,
                                             readAttribute: readAttribute)
+        let displayBounds = activeDisplayBounds()
         menuBarItems = items.sorted { $0.frame.midX < $1.frame.midX }.compactMap { item in
-            guard let app = menuBarItemApp(pid: item.pid, in: apps), let display = menuBarDisplay(of: item.frame) else { return nil }
+            guard let app = menuBarItemApp(pid: item.pid, in: apps),
+                  let display = menuBarDisplay(of: item.frame, in: displayBounds) else { return nil }
             // Time Machine's item has neither an identifier nor a description, and SystemUIServer, which draws it, has no other such item.
             let timeMachine = app.bundleIdentifier == "com.apple.systemuiserver" && item.identifier == nil && item.description == nil
             let identifier = timeMachine ? "com.apple.menuextra.TimeMachine" : item.identifier
@@ -902,14 +904,17 @@ private func showsPanel(_ pid: pid_t) -> Bool {
     }
 }
 
-private func menuBarDisplay(of frame: CGRect) -> CGDirectDisplayID? {
+private func activeDisplayBounds() -> [(id: CGDirectDisplayID, bounds: CGRect)] {
     var displays = [CGDirectDisplayID](repeating: 0, count: 16)
     var count: UInt32 = 0
     CGGetActiveDisplayList(16, &displays, &count)
-    return displays.prefix(Int(count)).first {
-        let bounds = CGDisplayBounds($0)
-        return bounds.minX <= frame.midX && frame.midX < bounds.maxX && abs(frame.midY - bounds.minY) < frame.height * 2
-    }
+    return displays.prefix(Int(count)).map { ($0, CGDisplayBounds($0)) }
+}
+
+private func menuBarDisplay(of frame: CGRect, in displays: [(id: CGDirectDisplayID, bounds: CGRect)] = activeDisplayBounds()) -> CGDirectDisplayID? {
+    displays.first { _, bounds in
+        bounds.minX <= frame.midX && frame.midX < bounds.maxX && abs(frame.midY - bounds.minY) < frame.height * 2
+    }?.id
 }
 
 /// A menu item's shortcut as Accessibility reports it. Accessibility doesn't expose `isAlternate`, and every item reports

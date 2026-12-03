@@ -10,10 +10,23 @@ enum NetworkDetails {
     /// The IPv4 address of the interface macOS sends traffic through, and that interface's name, such as `en0`, whether
     /// it's Wi-Fi or Ethernet.
     static func localAddress() -> (interface: String, address: String)? {
-        guard let global = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
-              let interface = global["PrimaryInterface"] as? String else { return nil }
+        globalIPv4().local
+    }
+
+    /// The router's IPv4 address on the network macOS sends traffic through.
+    static func router() -> String? {
+        (SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any])?["Router"] as? String
+    }
+
+    /// Reads the primary IPv4 interface, address and router in a single SystemConfiguration lookup.
+    static func globalIPv4() -> (local: (interface: String, address: String)?, router: String?) {
+        guard let global = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let router = global["Router"] as? String
+        guard let interface = global["PrimaryInterface"] as? String else { return (nil, router) }
         var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0 else { return nil }
+        guard getifaddrs(&first) == 0 else { return (nil, router) }
         defer { freeifaddrs(first) }
         for entry in sequence(first: first, next: { $0?.pointee.ifa_next }).compactMap({ $0?.pointee }) {
             guard String(cString: entry.ifa_name) == interface, let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET) else {
@@ -23,14 +36,9 @@ enum NetworkDetails {
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else {
                 continue
             }
-            return (interface, host.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
+            return ((interface, host.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }), router)
         }
-        return nil
-    }
-
-    /// The router's IPv4 address on the network macOS sends traffic through.
-    static func router() -> String? {
-        (SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any])?["Router"] as? String
+        return (nil, router)
     }
 
     /// Asks `publicAddressService`, only when the person asks for the address: it's a request to the internet.

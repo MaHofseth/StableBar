@@ -29,6 +29,7 @@ struct MenuBarStripState: Equatable {
         let menuBarLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
         for window in windows {
             guard let layer = window[kCGWindowLayer as String] as? Int,
+                  layer == menuBarLevel || layer >= statusLevel,
                   let bounds = (window[kCGWindowBounds as String] as! CFDictionary?).flatMap({ CGRect(dictionaryRepresentation: $0) })
             else { continue }
             for (id, display) in displays
@@ -142,6 +143,7 @@ final class MenuBarStrip: NSResponder {
 
     /// Reads the window list when the bar's place may change, and at least every two seconds while the pointer rests on a bar.
     private func tick() {
+        guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
         let pointer = CGEvent(source: nil)?.location ?? .zero
         let atTop = levels.strips.first { MenuBarStripState.nearsTop(pointer, of: CGDisplayBounds($0)) }
         if interval == 2 || ProcessInfo.processInfo.systemUptime - lastRead >= 2 || levels.reads(withPointerAtTopOf: atTop) {

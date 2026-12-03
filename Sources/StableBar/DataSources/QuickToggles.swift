@@ -108,21 +108,23 @@ final class QuickToggles {
             .darkMode: Self.preference("AppleInterfaceStyle", in: kCFPreferencesAnyApplication as String) == "Dark",
             .dockAutohide: Self.flag("autohide", in: "com.apple.dock") ?? false,
             .desktopIcons: !(Self.flag("CreateDesktop", in: "com.apple.finder") ?? true),
-            .hiddenFiles: Self.flag("AppleShowAllFiles", in: "com.apple.finder") ?? false
+            .hiddenFiles: Self.flag("AppleShowAllFiles", in: "com.apple.finder", synchronize: false) ?? false
         ]
         states[.nightShift] = PrivateAPI.nightShiftEnabled()
         states[.trueTone] = PrivateAPI.trueTone("available") == true ? PrivateAPI.trueTone("enabled") : nil
-        states[.microphone] = (try? AudioMonitor(input: true).read().fields?["muted"]).map { $0 == "true" }
-        bluetoothAccess = CBManager.authorization
+        states[.microphone] = AudioMonitor.isMuted(input: true)
+        let access = CBManager.authorization
+        if access != bluetoothAccess { bluetoothAccess = access }
         // Reading the power through IOBluetooth asks for access, so until it's allowed the bluetooth provider's shows.
         if bluetoothAccess == .allowedAlways, let power = PrivateAPI.bluetoothPowerState { states[.bluetooth] = power() == 1 }
         for tile in running { states[tile] = self.states[tile] }
         if states != self.states { self.states = states }
         let warmth = PrivateAPI.nightShiftStrength()
         if warmth != nightShiftStrength { nightShiftStrength = warmth }
-        let local = NetworkDetails.localAddress()
+        let ipv4 = NetworkDetails.globalIPv4()
+        let local = ipv4.local
         if local?.address != localAddress?.address || local?.interface != localAddress?.interface { localAddress = local }
-        let network = Self.network(local)
+        let network = Self.network(local, router: ipv4.router)
         if network != self.network {
             self.network = network
             publicAddress = nil
@@ -132,8 +134,13 @@ final class QuickToggles {
 
     /// What tells the network through `local` apart, so a result from another one is dropped: two networks can hand out
     /// the same address, so the router and the Wi-Fi network's name, which Location Services allows, count too.
-    private static func network(_ local: (interface: String, address: String)?) -> [String?] {
-        [local?.interface, local?.address, NetworkDetails.router(), local.flatMap { CWWiFiClient.shared().interface(withName: $0.interface)?.ssid() }]
+    private static func network(_ local: (interface: String, address: String)?, router: String?) -> [String?] {
+        [local?.interface, local?.address, router, local.flatMap { CWWiFiClient.shared().interface(withName: $0.interface)?.ssid() }]
+    }
+
+    private static func currentNetwork() -> [String?] {
+        let ipv4 = NetworkDetails.globalIPv4()
+        return network(ipv4.local, router: ipv4.router)
     }
 
     /// Turns `tile` off when `on`, as it shows now, or on.
@@ -188,11 +195,11 @@ final class QuickToggles {
     func showPublicAddress() {
         guard acts, !fetchesPublicAddress else { return }
         fetchesPublicAddress = true
-        let started = Self.network(NetworkDetails.localAddress())
+        let started = Self.currentNetwork()
         Task {
             do {
                 let address = try await NetworkDetails.publicAddress()
-                if Self.network(NetworkDetails.localAddress()) == started { publicAddress = address }
+                if Self.currentNetwork() == started { publicAddress = address }
             } catch let failure {
                 error = errorMessage(failure)
             }
@@ -203,11 +210,11 @@ final class QuickToggles {
     func testSpeed() {
         guard acts, !testsSpeed else { return }
         testsSpeed = true
-        let started = Self.network(NetworkDetails.localAddress())
+        let started = Self.currentNetwork()
         Task {
             do {
                 let test = try await NetworkDetails.speedTest()
-                if Self.network(NetworkDetails.localAddress()) == started { speedTest = test }
+                if Self.currentNetwork() == started { speedTest = test }
             } catch let failure {
                 error = errorMessage(failure)
             }
@@ -383,8 +390,8 @@ final class QuickToggles {
     }
 
     /// Another app's preference as a flag, however it was written, such as `YES` by `defaults write`; nil when unset.
-    private static func flag(_ key: String, in domain: String) -> Bool? {
-        CFPreferencesAppSynchronize(domain as CFString)
+    private static func flag(_ key: String, in domain: String, synchronize: Bool = true) -> Bool? {
+        if synchronize { CFPreferencesAppSynchronize(domain as CFString) }
         var valid: DarwinBoolean = false
         let value = CFPreferencesGetAppBooleanValue(key as CFString, domain as CFString, &valid)
         return valid.boolValue ? value : nil

@@ -512,7 +512,7 @@ final class WorkspaceStore {
         let previousWorkspace = workspaces.first(where: \.isFocused)?.name
         if workspaces != snapshot { workspaces = snapshot }
         if previousWorkspace != workspaces.first(where: \.isFocused)?.name { onWorkspaceChange?() }
-        error = nil
+        if reportedError != nil || failedDesktopShortcut != nil { error = nil }
         // Rift's subscription sends nothing when it connects, so a query that works while it runs is the first
         // sign it's back. Between attempts its process has exited, and the disconnect stays.
         if source == .rift, process?.isRunning == true { connectionError = nil }

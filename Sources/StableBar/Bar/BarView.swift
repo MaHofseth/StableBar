@@ -254,13 +254,21 @@ struct PlacedUnits: View {
             .onPreferenceChange(BarWidthPreference.self) { widths in
                 let animates = BarUnit.animatesResize(units, measured: measuredUnits, from: measuredWidths, to: widths,
                                                       reduceMotion: reduceMotion, providerType: config.providerType(of:))
-                measuredUnits = Set(widths.keys)
+                let nextUnits = Set(widths.keys)
+                if nextUnits != measuredUnits { measuredUnits = nextUnits }
                 let expanded = Set(units.filter { unit in
                     unit.widgets.contains { store.barPresentation.presentations[$0.id]?.expandedDisplays.contains(display.id) == true }
                 }.map(\.id))
+                var nextMeasured = measuredWidths
+                nextMeasured.merge(widths) { $1 }
+                var nextResting = restingWidths
+                for (key, value) in widths where !expanded.contains(key) {
+                    nextResting[key] = value
+                }
+                guard nextMeasured != measuredWidths || nextResting != restingWidths else { return }
                 withAnimation(animates ? config.bar.animation.value : nil) {
-                    measuredWidths.merge(widths) { $1 }
-                    restingWidths.merge(widths.filter { !expanded.contains($0.key) }) { $1 }
+                    if nextMeasured != measuredWidths { measuredWidths = nextMeasured }
+                    if nextResting != restingWidths { restingWidths = nextResting }
                 }
             }
             .onChange(of: visible, initial: true) { _, ids in if !preview { store.widgetScripts.setVisibleWidgets(ids: ids, displayID: display.id) } }

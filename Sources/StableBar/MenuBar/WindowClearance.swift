@@ -200,6 +200,7 @@ final class WindowClearance: NSObject {
     private struct WatchedApplication {
         let element: AXUIElement
         let observer: AXObserver
+        var registeredNotifications = false
         var windows: [AXUIElement] = []
         var adjustments: [AXUIElement: WindowAdjustment] = [:]
     }
@@ -221,13 +222,16 @@ final class WindowClearance: NSObject {
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshPermission() }
             }
+            timer.tolerance = 0.25
             permissionTimer = timer
             RunLoop.main.add(timer, forMode: .common)
             let center = NSWorkspace.shared.notificationCenter
             for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
-                         NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
                          NSWorkspace.activeSpaceDidChangeNotification] {
                 center.addObserver(self, selector: #selector(applicationsChanged), name: name, object: nil)
+            }
+            for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+                center.addObserver(self, selector: #selector(applicationActivated(_:)), name: name, object: nil)
             }
             runningApplications = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { [weak self] _, change in
                 guard ((change.oldValue ?? []) + (change.newValue ?? [])).contains(where: {
@@ -253,12 +257,44 @@ final class WindowClearance: NSObject {
         else { removeObservers() }
     }
 
+    @objc private func applicationActivated(_ notification: Notification) {
+        guard permissionTimer != nil, isTrusted, keepsWindowsClear else { return }
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+            applicationsChanged()
+            return
+        }
+        let pid = app.processIdentifier
+        guard app.activationPolicy == .regular, pid != ProcessInfo.processInfo.processIdentifier else { return }
+        if var application = applications[pid] {
+            if !application.registeredNotifications {
+                application.registeredNotifications = registerApplicationNotifications(for: application)
+                applications[pid] = application
+            }
+            if !app.isHidden { schedule(pid) }
+        } else {
+            applicationsChanged()
+        }
+    }
+
+    private func registerApplicationNotifications(for application: WatchedApplication) -> Bool {
+        var allRegistered = true
+        for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
+            let status = AXObserverAddNotification(application.observer, application.element, name as CFString,
+                                                   Unmanaged.passUnretained(self).toOpaque())
+            if status != .success && status != .notificationAlreadyRegistered {
+                allRegistered = false
+            }
+        }
+        return allRegistered
+    }
+
     @objc private func applicationsChanged() {
         guard permissionTimer != nil, isTrusted else { return }
         let running = NSWorkspace.shared.runningApplications.filter {
             keepsWindowsClear && $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
         }
-        for (pid, application) in applications where !running.contains(where: { $0.processIdentifier == pid }) {
+        let runningPIDs = Set(running.map(\.processIdentifier))
+        for (pid, application) in applications where !runningPIDs.contains(pid) {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(application.observer), .commonModes)
             applications.removeValue(forKey: pid)
             retries.removeValue(forKey: pid)?.task.cancel()
@@ -276,13 +312,13 @@ final class WindowClearance: NSObject {
                 }, &observer) == .success, let observer else { continue }
                 let element = AXUIElementCreateApplication(pid)
                 AXUIElementSetMessagingTimeout(element, 0.1)
-                applications[pid] = WatchedApplication(element: element, observer: observer)
+                var application = WatchedApplication(element: element, observer: observer)
+                application.registeredNotifications = registerApplicationNotifications(for: application)
+                applications[pid] = application
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-            }
-            let application = applications[pid]!
-            for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] {
-                AXObserverAddNotification(application.observer, application.element, name as CFString,
-                                          Unmanaged.passUnretained(self).toOpaque())
+            } else if var application = applications[pid], !application.registeredNotifications {
+                application.registeredNotifications = registerApplicationNotifications(for: application)
+                applications[pid] = application
             }
             if !app.isHidden { schedule(pid) }
         }
@@ -437,9 +473,21 @@ private func isSettable(_ name: String, of element: AXUIElement) -> Bool {
     return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success && settable.boolValue
 }
 
-private func windowFrame(_ window: AXUIElement) -> CGRect? {
-    guard let position = attribute(kAXPositionAttribute, of: window), CFGetTypeID(position) == AXValueGetTypeID(),
-          let size = attribute(kAXSizeAttribute, of: window), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+private func attributes(_ names: [String], of element: AXUIElement) -> [CFTypeRef?]? {
+    var values: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &values) == .success,
+          let array = values as? [AnyObject], array.count == names.count else { return nil }
+    return array.map { value in
+        let type = CFGetTypeID(value)
+        if type == CFNullGetTypeID() { return nil }
+        if type == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError { return nil }
+        return value
+    }
+}
+
+private func frameFromValues(_ position: CFTypeRef?, _ size: CFTypeRef?) -> CGRect? {
+    guard let position, CFGetTypeID(position) == AXValueGetTypeID(),
+          let size, CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
     var point = CGPoint.zero
     var dimensions = CGSize.zero
     guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
@@ -447,9 +495,16 @@ private func windowFrame(_ window: AXUIElement) -> CGRect? {
     return CGRect(origin: point, size: dimensions)
 }
 
+private func windowFrame(_ window: AXUIElement) -> CGRect? {
+    guard let values = attributes([kAXPositionAttribute, kAXSizeAttribute], of: window) else { return nil }
+    return frameFromValues(values[0], values[1])
+}
+
 private func ordinaryWindowFrame(_ window: AXUIElement) -> CGRect? {
-    guard attribute(kAXSubroleAttribute, of: window) as? String == kAXStandardWindowSubrole,
-          attribute(kAXMinimizedAttribute, of: window) as? Bool == false,
-          attribute("AXFullScreen", of: window) as? Bool != true else { return nil }
-    return windowFrame(window)
+    guard let values = attributes([kAXSubroleAttribute, kAXMinimizedAttribute, "AXFullScreen",
+                                   kAXPositionAttribute, kAXSizeAttribute], of: window),
+          values[0] as? String == kAXStandardWindowSubrole,
+          values[1] as? Bool == false,
+          values[2] as? Bool != true else { return nil }
+    return frameFromValues(values[3], values[4])
 }

@@ -32,8 +32,39 @@ indirect enum ConfigurationValue: Codable, Sendable, Equatable {
     }
 
     func decoded<T: Decodable>(_ type: T.Type) throws -> T {
-        if case let .object(object) = self, let object = object as? T { return object }
-        if case let .array(array) = self, let array = array as? T { return array }
+        switch self {
+        case let .object(object):
+            if let value = object as? T { return value }
+        case let .array(array):
+            if let value = array as? T { return value }
+            if T.self == [[String: ConfigurationValue]].self {
+                var objects: [[String: ConfigurationValue]] = []
+                objects.reserveCapacity(array.count)
+                var allObjects = true
+                for element in array {
+                    guard case let .object(object) = element else { allObjects = false; break }
+                    objects.append(object)
+                }
+                if allObjects, let value = objects as? T { return value }
+            } else if T.self == [String].self {
+                var strings: [String] = []
+                strings.reserveCapacity(array.count)
+                var allStrings = true
+                for element in array {
+                    guard case let .string(string) = element else { allStrings = false; break }
+                    strings.append(string)
+                }
+                if allStrings, let value = strings as? T { return value }
+            }
+        case let .string(string):
+            if let value = string as? T { return value }
+        case let .bool(bool):
+            if let value = bool as? T { return value }
+        case let .number(number):
+            if let value = number as? T { return value }
+        case .null:
+            break
+        }
         return try JSONDecoder().decode(type, from: JSONEncoder().encode(self))
     }
 

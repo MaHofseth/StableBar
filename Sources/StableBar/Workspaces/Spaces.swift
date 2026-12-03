@@ -42,8 +42,15 @@ func spacesSnapshot(displays: Data, windows: Data, windowSpaces: [Int: [UInt64]]
                     screenUUIDs: [String], bundleIDs: [Int32: String]) throws -> [Workspace] {
     let windows = try PropertyListDecoder().decode([SpaceWindow].self, from: windows)
         .filter { $0.layer == 0 && bundleIDs[$0.pid] != nil }
+    let displays = try PropertyListDecoder().decode([ManagedDisplay].self, from: displays)
+    return spacesSnapshot(displays: displays, windows: windows, windowSpaces: windowSpaces,
+                          activeSpace: activeSpace, screenUUIDs: screenUUIDs, bundleIDs: bundleIDs)
+}
+
+private func spacesSnapshot(displays: [ManagedDisplay], windows: [SpaceWindow], windowSpaces: [Int: [UInt64]],
+                            activeSpace: UInt64, screenUUIDs: [String], bundleIDs: [Int32: String]) -> [Workspace] {
     var number = 0
-    return try PropertyListDecoder().decode([ManagedDisplay].self, from: displays).flatMap { display in
+    return displays.flatMap { display in
         let monitor = display.identifier == "Main" ? 0 : screenUUIDs.firstIndex(of: display.identifier)
         return display.spaces.filter { $0.type == 0 }.compactMap { space -> Workspace? in
             number += 1
@@ -67,6 +74,28 @@ func spacesSnapshot(displays: Data, windows: Data, windowSpaces: [Int: [UInt64]]
     }
 }
 
+private func parseManagedSpace(_ dictionary: [String: Any]) -> ManagedSpace? {
+    guard let id = (dictionary["ManagedSpaceID"] as? NSNumber)?.uint64Value,
+          let type = (dictionary["type"] as? NSNumber)?.intValue else { return nil }
+    return ManagedSpace(id: id, type: type)
+}
+
+private func parseManagedDisplays(_ raw: CFArray) -> [ManagedDisplay]? {
+    guard let array = raw as? [[String: Any]] else { return nil }
+    var displays: [ManagedDisplay] = []
+    displays.reserveCapacity(array.count)
+    for item in array {
+        guard let identifier = item["Display Identifier"] as? String,
+              let currentRaw = item["Current Space"] as? [String: Any],
+              let current = parseManagedSpace(currentRaw),
+              let spacesRaw = item["Spaces"] as? [[String: Any]] else { return nil }
+        let spaces = spacesRaw.compactMap(parseManagedSpace)
+        guard spaces.count == spacesRaw.count else { return nil }
+        displays.append(ManagedDisplay(identifier: identifier, currentSpace: current, spaces: spaces))
+    }
+    return displays
+}
+
 func currentSpaces(copyManagedDisplaySpaces: ((Int32) -> Unmanaged<CFArray>?)? = PrivateAPI.copyManagedDisplaySpaces)
     throws -> [Workspace] {
     guard let connection = PrivateAPI.mainConnectionID?(), let getActiveSpace = PrivateAPI.getActiveSpace,
@@ -74,22 +103,33 @@ func currentSpaces(copyManagedDisplaySpaces: ((Int32) -> Unmanaged<CFArray>?)? =
           let managedDisplaySpaces = copyManagedDisplaySpaces?(connection)?.takeRetainedValue() else {
         throw CommandFailure(message: "This version of macOS doesn't let StableBar read its Spaces.")
     }
-    let info = CGWindowListCopyWindowInfo(.excludeDesktopElements, kCGNullWindowID) as! [[String: Any]]
-    let windowSpaces = info.reduce(into: [Int: [UInt64]]()) { result, window in
-        let id = window[kCGWindowNumber as String] as! Int
-        result[id] = copySpacesForWindows(connection, 7, [id] as CFArray)?.takeRetainedValue() as? [UInt64]
+    let bundleIDs = NSWorkspace.shared.runningApplications.reduce(into: [Int32: String]()) { result, app in
+        if app.activationPolicy == .regular { result[app.processIdentifier] = app.bundleIdentifier }
+    }
+    let info = CGWindowListCopyWindowInfo(.excludeDesktopElements, kCGNullWindowID) as? [[String: Any]] ?? []
+    var windows: [SpaceWindow] = []
+    var windowSpaces: [Int: [UInt64]] = [:]
+    for window in info {
+        guard let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue, layer == 0,
+              let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, bundleIDs[pid] != nil,
+              let id = (window[kCGWindowNumber as String] as? NSNumber)?.intValue,
+              let app = window[kCGWindowOwnerName as String] as? String else { continue }
+        windows.append(SpaceWindow(id: id, pid: pid, app: app, title: window[kCGWindowName as String] as? String, layer: layer))
+        windowSpaces[id] = copySpacesForWindows(connection, 7, [id] as CFArray)?.takeRetainedValue() as? [UInt64]
     }
     let screens = NSScreen.screens.map { screen in
         let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! NSNumber).uint32Value
         return CFUUIDCreateString(nil, CGDisplayCreateUUIDFromDisplayID(id).takeRetainedValue()) as String
     }
-    let bundleIDs = NSWorkspace.shared.runningApplications.reduce(into: [Int32: String]()) { result, app in
-        if app.activationPolicy == .regular { result[app.processIdentifier] = app.bundleIdentifier }
+    let activeSpace = getActiveSpace(connection)
+    if let displays = parseManagedDisplays(managedDisplaySpaces) {
+        return spacesSnapshot(displays: displays, windows: windows, windowSpaces: windowSpaces,
+                              activeSpace: activeSpace, screenUUIDs: screens, bundleIDs: bundleIDs)
     }
     return try spacesSnapshot(
         displays: PropertyListSerialization.data(fromPropertyList: managedDisplaySpaces, format: .binary, options: 0),
         windows: PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0),
-        windowSpaces: windowSpaces, activeSpace: getActiveSpace(connection), screenUUIDs: screens, bundleIDs: bundleIDs)
+        windowSpaces: windowSpaces, activeSpace: activeSpace, screenUUIDs: screens, bundleIDs: bundleIDs)
 }
 
 struct DesktopShortcutUnavailable: LocalizedError {

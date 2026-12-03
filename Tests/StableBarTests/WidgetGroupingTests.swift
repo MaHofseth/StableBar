@@ -551,3 +551,169 @@ private let row = #"""
     #expect(grouping.ungroupBlocker("status") != nil)
     #expect(grouping.ungroupBlocker("other") == nil)
 }
+
+@MainActor @Test func aGroupsNameIsItsTitleAndItsIDIsTheFallback() throws {
+    let bar = try GroupingFixture(#"""
+    {"groups":{"group-2":{"name":"Status"},"group-3":{"name":"  "},"group-4":{}},"widgets":[
+      {"id":"a","type":"text","text":"A","position":"right","group":"group-2"},
+      {"id":"b","type":"text","text":"B","position":"right","group":"group-3"},
+      {"id":"c","type":"text","text":"C","position":"right","group":"group-4"}
+    ]}
+    """#)
+    defer { bar.close() }
+    let groups = bar.store.configuration!.groups
+    #expect(groups["group-2"]?.name == "Status")
+    #expect(WidgetGroupConfiguration.title(of: "group-2", in: groups) == "Status")
+    #expect(WidgetGroupConfiguration.title(of: "group-3", in: groups) == "Group 3")
+    #expect(WidgetGroupConfiguration.title(of: "group-4", in: groups) == "Group 4")
+    #expect(WidgetGroupConfiguration.title(of: "missing", in: groups) == "Missing")
+}
+
+@Test func aGroupsNameIsNotALookValue() {
+    let main: [String: ConfigurationValue] = ["groups": .object(["status": .object([
+        "name": .string("Status"), "style": .object(["cornerRadius": .number(8)])])])]
+    let edits = ThemeEdits(main: main, themeID: "clear")
+    #expect(edits.everyTheme.map(\.path) == [["groups", "status", "style", "cornerRadius"]])
+}
+
+@MainActor @Test func renamingAGroupSavesItsNameInOneUndoStepAndClearingRemovesIt() throws {
+    let bar = try GroupingFixture(row)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.group("a", .groupWith("b"))
+    editor.renameGroup("group", to: "  Status ")
+    #expect(editor.error == nil)
+    #expect(bar.store.configuration?.groups["group"]?.name == "Status")
+    let saved = try bar.fixture.document()["groups"]?.decoded([String: [String: ConfigurationValue]].self)
+    #expect(saved?["group"]?["name"] == .string("Status"))
+    editor.undo()
+    #expect(bar.store.configuration?.groups["group"] != nil)
+    #expect(bar.store.configuration?.groups["group"]?.name == nil)
+    editor.renameGroup("group", to: "Status")
+    editor.renameGroup("group", to: "   ")
+    #expect(bar.store.configuration?.groups["group"]?.name == nil)
+    editor.renameGroup("group", to: "")
+    #expect(editor.error == nil)
+    editor.renameGroup("group", to: "Status")
+    editor.ungroup("group")
+    #expect(try bar.fixture.document()["groups"] == nil)
+}
+
+@MainActor @Test func renamingAThemesGroupKeepsTheNameOutOfTheThemesEdits() throws {
+    let bar = try GroupingFixture(#"{"widgets":[{"id":"clock","type":"clock","position":"right"}]}"#)
+    defer { bar.close() }
+    _ = try bar.fixture.theme(##"{"groups":{"time":{"style":{"background":"#000000"},"members":[{"type":"clock"}]}}}"##)
+    try bar.fixture.write(#"{"theme":{"id":"test-theme","version":"1"},"widgets":[{"id":"clock","type":"clock","position":"right"}]}"#,
+                          to: bar.fixture.url)
+    bar.store.configurationStore.reloadConfiguration()
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.renameGroup("time", to: "Time")
+    #expect(editor.error == nil)
+    #expect(bar.store.configuration?.groups["time"]?.name == "Time")
+    #expect(bar.store.configuration?.groups["time"]?.style.background != nil)
+    let document = try bar.fixture.document()
+    #expect(document["groups"] == .object(["time": .object(["name": .string("Time")])]))
+    #expect(document["profiles"] == nil)
+    #expect(ThemeEdits(main: document, themeID: "test-theme").everyTheme.isEmpty)
+}
+
+@MainActor @Test func renamingAGroupWhileEditingAProfileKeepsTheNameInThatProfile() throws {
+    let bar = try GroupingFixture(#"""
+    {"profiles":[{"name":"work","when":{"app":"com.example.never"},"configuration":{}}],"widgets":[
+      {"id":"a","type":"text","text":"A","position":"right"},
+      {"id":"b","type":"text","text":"B","position":"right"}
+    ]}
+    """#)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.editBar(for: "work")
+    editor.group("a", .groupWith("b"))
+    editor.renameGroup("group", to: "Work")
+    #expect(editor.error == nil)
+    let document = try bar.fixture.document()
+    #expect(document["groups"] == nil)
+    let configuration = try document["profiles"]?.decoded([[String: ConfigurationValue]].self).first?["configuration"]?
+        .decoded([String: ConfigurationValue].self)
+    let groups = try configuration?["groups"]?.decoded([String: [String: ConfigurationValue]].self)
+    #expect(groups?["group"]?["name"] == .string("Work"))
+}
+
+@MainActor @Test func groupCommandsUseTheGroupsName() throws {
+    let bar = try GroupingFixture(#"""
+    {"groups":{"group-2":{"name":"Status"}},"widgets":[
+      {"id":"a","type":"text","text":"A","position":"right","group":"group-2"},
+      {"id":"b","type":"text","text":"B","position":"right"}
+    ]}
+    """#)
+    defer { bar.close() }
+    let groups = bar.store.configuration!.groups
+    #expect(WidgetGrouping.Choice.join("group-2").title(names: [:], groups: groups) == "Add to Group “Status”")
+    #expect(WidgetGrouping.Choice.groupWith("a").title(names: ["a": "Alpha"], groups: groups) == "Group With “Alpha”")
+}
+
+@MainActor @Test func renameShowsTheGroupAndAsksForItsName() throws {
+    let bar = try GroupingFixture(row)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.group("a", .groupWith("b"))
+    editor.showWidget("c")
+    #expect(!editor.renameGroupRequested)
+    editor.startRenaming("group")
+    #expect(editor.barItem == .group)
+    #expect(editor.selectedGroup == "group")
+    #expect(editor.renameGroupRequested)
+}
+
+@MainActor @Test func clearingANameAnIncludedFileSetsHidesItInTheMainFile() throws {
+    let bar = try GroupingFixture(#"""
+    {"includes":["included.json"],"widgets":[{"id":"a","type":"text","text":"A","position":"right","group":"status"}]}
+    """#, includes: #"{"groups":{"status":{"name":"Status"}}}"#)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    #expect(bar.store.configuration?.groups["status"]?.name == "Status")
+    editor.renameGroup("status", to: "")
+    #expect(editor.error == nil)
+    #expect(bar.store.configuration?.groups["status"]?.name == nil)
+    #expect(try bar.fixture.document()["groups"] == .object(["status": .object(["name": .null])]))
+}
+
+@MainActor @Test func clearingTheBarsNameWhileEditingAProfileHidesItInThatProfile() throws {
+    let bar = try GroupingFixture(#"""
+    {"profiles":[{"name":"work","when":{"app":"com.example.never"},"configuration":{}}],
+     "groups":{"status":{"name":"Status"}},
+     "widgets":[{"id":"a","type":"text","text":"A","position":"right","group":"status"}]}
+    """#)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.editBar(for: "work")
+    editor.renameGroup("status", to: " ")
+    #expect(editor.error == nil)
+    #expect(bar.store.configuration?.groups["status"]?.name == nil)
+    let document = try bar.fixture.document()
+    #expect(document["groups"] == .object(["status": .object(["name": .string("Status")])]))
+    let configuration = try document["profiles"]?.decoded([[String: ConfigurationValue]].self).first?["configuration"]
+    #expect(configuration == .object(["groups": .object(["status": .object(["name": .null])])]))
+}
+
+@MainActor @Test func renamingAGroupThatIsGoneChangesNothing() throws {
+    let bar = try GroupingFixture(row)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.renameGroup("group", to: "Status")
+    #expect(editor.undoSteps.isEmpty)
+    #expect(try bar.fixture.document()["groups"] == nil)
+}
+
+@MainActor @Test func renamingAGroupNoWidgetIsInChangesNothing() throws {
+    let bar = try GroupingFixture(#"""
+    {"includes":["included.json"],"groups":{"status":{}},"widgetOverrides":{"imported":{"group":"status"}},"widgets":[]}
+    """#, includes: #"{"widgets":[{"id":"imported","type":"text","text":"B","position":"right","group":"status"}]}"#)
+    defer { bar.close() }
+    let editor = ConfigurationEditor(store: bar.store)
+    editor.ungroup("status")
+    #expect(bar.store.configuration?.groups["status"] != nil)
+    let steps = editor.undoSteps.count
+    editor.renameGroup("status", to: "Status")
+    #expect(editor.undoSteps.count == steps)
+    #expect(try bar.fixture.document()["groups"] == .object(["status": .object([:])]))
+}

@@ -213,7 +213,7 @@ final class SetupSession {
     static func sampleMeeting() -> ScriptOutput {
         let start = Date.now.addingTimeInterval(12 * 60)
         return ScriptOutput(text: "Design review", icon: "calendar", fields: [
-            "access": "granted", "phase": "soon", "title": "Design review", "minutes": "12",
+            "access": "granted", "phase": "soon", "title": "Design review", "minutes": "12", "countdown": "in 12m",
             "start": start.formatted(date: .omitted, time: .shortened),
             "end": start.addingTimeInterval(60 * 60).formatted(date: .omitted, time: .shortened)
         ])

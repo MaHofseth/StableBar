@@ -50,7 +50,7 @@ struct NativeWidgetSettings: View {
             case "calendar":
                 SettingsGroup("Upcoming meetings") {
                     number("Look ahead", "lookahead", provider.lookahead, in: 1...168, unit: "h")
-                    SettingRow(title: "Today only", hint: "Shows No meetings after today's last meeting") {
+                    SettingRow(title: "Today only", hint: "Shows only the icon after today's last meeting") {
                         Toggle("Today only", isOn: Binding(get: { provider.todayOnly }, set: {
                             editor.setProvider(["todayOnly": .bool($0)], for: widget)
                         }))

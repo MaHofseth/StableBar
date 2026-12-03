@@ -91,6 +91,7 @@ Output:
 - `fields.phase`: `none` when no meeting is running and none starts within `lookahead`, or before midnight with `todayOnly`; otherwise `later`, `soon`, `now`, or `live` while the meeting runs.
 - `fields.title`, `fields.start` and `fields.end`: the meeting in progress, or else the next one. Times use your short time format.
 - `fields.minutes`: whole minutes until it starts, or until it ends while `live`, rounded up.
+- `fields.countdown`: the same time as a person reads it, `in 1h 9m` before the meeting starts and `49m left` while it runs.
 - `fields.link`: the first Google Meet (`meet.google.com`), Zoom (`zoom.us`) or Teams (`teams.microsoft.com`, `teams.live.com`) HTTPS URL in the event's URL, location or notes. A link ends at the first character other than `A–Z a–z 0–9 . _ ~ % / ? = & + # : @ -`, so it never contains a quote or other shell syntax. Use it with `openField`. `fields.joinCommand` is `open '<link>'` and exists only with a link; use it with `onClickField`.
 - `fields.service`: `Google Meet`, `Zoom` or `Microsoft Teams`, the service that `link` opens.
 - `fields.date`: today's date in the short form your region uses, such as `Mon 16 Nov`, for an agenda's heading.

@@ -289,7 +289,7 @@ enum DocsImages {
         """#,
         "calendar": #"""
         {"text":"Design review","icon":"calendar",
-         "fields":{"access":"granted","phase":"soon","title":"Design review","start":"10:30","end":"11:15","minutes":"12"},
+         "fields":{"access":"granted","phase":"soon","title":"Design review","start":"10:30","end":"11:15","minutes":"12","countdown":"in 12m"},
          "lists":{"today":[{"title":"Standup","start":"09:15","end":"09:30"},{"title":"Design review","start":"10:30","end":"11:15"},
          {"title":"Lunch with Ana","start":"12:30","end":"13:30"},{"title":"1:1 with Sam","start":"15:00","end":"15:30"},
          {"title":"Release planning","start":"16:30","end":"17:15"}]}}

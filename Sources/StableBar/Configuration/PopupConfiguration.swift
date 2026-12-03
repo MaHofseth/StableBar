@@ -208,7 +208,7 @@ struct PopupBlock: Decodable, Sendable {
     }
 
     init(content: PopupContent, role: PresentationRole? = nil, style: WidgetStyle = WidgetStyle(), hideWhenEmpty: String? = nil, monospacedDigits: Bool = true,
-         keepsLineHeight: Bool = false, widestSymbol: String? = nil, transition: WidgetTransition? = nil) {
+         keepsLineHeight: Bool = false, widestSymbol: String? = nil, transition: WidgetTransition? = nil, fitsWidth: Bool = false) {
         self.content = content
         self.role = role
         self.style = style
@@ -234,7 +234,7 @@ struct PopupBlock: Decodable, Sendable {
         wraps = false
         maxHeight = nil
         markdown = false
-        fitsWidth = false
+        self.fitsWidth = fitsWidth
         shimmer = false
         self.monospacedDigits = monospacedDigits
         self.keepsLineHeight = keepsLineHeight

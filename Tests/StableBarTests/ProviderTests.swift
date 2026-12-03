@@ -296,6 +296,15 @@ private func provider(_ command: String, type: String = "stream", interval: Doub
     #expect(countdown(1_780).target == 0)
 }
 
+@Test func meetingCountdownsReadInHoursAndMinutes() {
+    let text = { (minutes: Int, live: Bool) in meetingCountdownText(minutes: minutes, live: live, locale: Locale(identifier: "en_US")) }
+    #expect(text(8, false) == "in 8m")
+    #expect(text(69, false) == "in 1h 9m")
+    #expect(text(120, false) == "in 2h")
+    #expect(text(1_563, false) == "in 1d 2h")
+    #expect(text(49, true) == "49m left")
+}
+
 @Test func agendaEventsArePastOnceTheyEndAndOtherwiseTakeTheirCountdownsPhase() {
     let start = Date(timeIntervalSinceReferenceDate: 3_600)
     let end = start.addingTimeInterval(1_800)

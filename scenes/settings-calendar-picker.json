@@ -54,6 +54,7 @@
         "start": "09:55",
         "end": "10:30",
         "minutes": "14",
+        "countdown": "in 14m",
         "joinCommand": "open 'https://meet.google.com/abc-defg-hij'"
       }
     }

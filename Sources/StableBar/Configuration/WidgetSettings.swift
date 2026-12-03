@@ -191,7 +191,7 @@ struct WidgetLayoutChoice: Equatable {
         """#))
 
     static let clock = [Self(title: "One text", layout: .null), dateAndTimeApart]
-    static let calendar = [Self(title: "Title and minutes", layout: .null), countdownAndJoin]
+    static let calendar = [Self(title: "Title and countdown", layout: .null), countdownAndJoin]
 
     /// The choice a loaded widget's `layout` shows, or nil for a custom one. Loading replaces token references, so each
     /// choice is compared with the same `tokens` in place.

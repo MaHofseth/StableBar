@@ -187,6 +187,15 @@ func meetingCountdown(start: Date, end: Date, at date: Date, soon: Int, now: Int
     return (phase, Int((left / 60).rounded(.up)), min(1, left / span), min(1, max(0, left - 60) / span), second == 0 ? 60 : second)
 }
 
+/// A duration as `1h 9m`, or `2d 4h` from a day on.
+private let shortDuration: Duration.UnitsFormatStyle = .units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2)
+
+/// A meeting's countdown as a person reads it: `in 1h 9m` before it starts, `49m left` while it runs.
+func meetingCountdownText(minutes: Int, live: Bool, locale: Locale = .autoupdatingCurrent) -> String {
+    let duration = Duration.seconds(minutes * 60).formatted(shortDuration.locale(locale))
+    return live ? "\(duration) left" : "in \(duration)"
+}
+
 /// An agenda event's phase: `past` once it has ended, otherwise its countdown's phase.
 func agendaPhase(start: Date, end: Date, at date: Date, soon: Int, now: Int) -> String {
     end <= date ? "past" : meetingCountdown(start: start, end: end, at: date, soon: soon, now: now).phase
@@ -242,6 +251,7 @@ actor CalendarMetrics {
         fields["access"] = "granted"
         fields["phase"] = countdown.phase
         fields["minutes"] = String(countdown.minutes)
+        fields["countdown"] = meetingCountdownText(minutes: countdown.minutes, live: countdown.phase == "live")
         fields["date"] = date
         return ScriptOutput(text: next.title ?? "", icon: "calendar", fields: fields, lists: ["today": agenda],
                             values: ["remaining": countdown.remaining], targets: ["remaining": countdown.target],
@@ -325,7 +335,7 @@ final class NativeMetrics {
                                      "memory": percent(used / total), "memoryUsed": bytes(used), "memoryCompressed": bytes(compressed),
                                      "swap": bytes(Double(swap.xsu_used)), "pressure": pressure == 4 ? "critical" : pressure == 2 ? "warning" : "normal",
                                      "load": averages.map { String(format: "%.2f", $0) }.joined(separator: " "), "thermal": thermal,
-                                     "uptime": uptime.formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2))],
+                                     "uptime": uptime.formatted(shortDuration)],
                             values: ["cpu": usage, "cpuUser": split.user, "cpuSystem": split.system, "memory": used / total,
                                      "memoryUsed": used, "memoryTotal": total],
                             series: ["cpu": cpuHistory, "memory": memoryHistory])

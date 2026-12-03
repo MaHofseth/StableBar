@@ -1,0 +1,67 @@
+{
+  "$schema": "../scene.schema.json",
+  "configuration": "../examples/essentials.json",
+  "outputs": {
+    "calendar": {
+      "text": "Design review",
+      "icon": "calendar",
+      "fields": {
+        "access": "granted",
+        "phase": "later",
+        "title": "Design review",
+        "start": "10:30",
+        "end": "11:15",
+        "minutes": "69",
+        "countdown": "in 1h 9m",
+        "link": "https://meet.google.com/abc-defg-hij",
+        "joinCommand": "open 'https://meet.google.com/abc-defg-hij'",
+        "service": "Google Meet",
+        "date": "Thu 22 Oct"
+      },
+      "lists": {
+        "today": [
+          {
+            "title": "Standup",
+            "start": "09:15",
+            "end": "09:30",
+            "phase": "past"
+          },
+          {
+            "title": "Design review",
+            "start": "10:30",
+            "end": "11:15",
+            "phase": "later",
+            "link": "https://meet.google.com/abc-defg-hij",
+            "joinCommand": "open 'https://meet.google.com/abc-defg-hij'",
+            "service": "Google Meet",
+            "current": "true"
+          },
+          {
+            "title": "Lunch with Ana",
+            "start": "12:30",
+            "end": "13:30",
+            "phase": "later"
+          },
+          {
+            "title": "1:1 with Sam",
+            "start": "15:00",
+            "end": "15:30",
+            "phase": "later",
+            "link": "https://meet.google.com/abc-defg-hij",
+            "joinCommand": "open 'https://meet.google.com/abc-defg-hij'",
+            "service": "Google Meet"
+          }
+        ]
+      },
+      "values": {
+        "remaining": 1
+      }
+    }
+  },
+  "appearances": [
+    "dark"
+  ],
+  "draw": "popup",
+  "widget": "calendar",
+  "height": 300
+}

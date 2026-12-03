@@ -228,6 +228,7 @@
         "start": "09:50",
         "end": "10:30",
         "minutes": "9",
+        "countdown": "in 9m",
         "link": "https://meet.google.com/kfr-xbqe-tnm",
         "joinCommand": "open 'https://meet.google.com/kfr-xbqe-tnm'",
         "service": "Google Meet",

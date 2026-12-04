@@ -17,6 +17,8 @@ final class MenuBarItemMirror {
     @ObservationIgnored private let readAttribute: @Sendable (String, AXUIElement) -> CFTypeRef?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var refreshing = false
+    /// Counts `schedule` calls, so a refresh started before the live items changed doesn't publish.
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored private var windows: [CGWindowID: SCWindow] = [:]
     @ObservationIgnored private var listing = MenuBarWindowListing()
 
@@ -25,6 +27,7 @@ final class MenuBarItemMirror {
     }
 
     private func schedule() {
+        generation += 1
         timer?.invalidate()
         timer = nil
         guard !references.isEmpty else {
@@ -43,11 +46,11 @@ final class MenuBarItemMirror {
     private func refresh() {
         guard !refreshing, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
         refreshing = true
+        let generation = generation
         Task {
             let images = await copies()
             refreshing = false
-            // The items may have stopped being live meanwhile.
-            if timer != nil, images != self.images { self.images = images }
+            if generation == self.generation, images != self.images { self.images = images }
         }
     }
 

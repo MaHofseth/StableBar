@@ -76,9 +76,11 @@ final class MenuBarItemMirror {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         let windowIDs = listing.windows.map(\.id)
         let current = (try? await BlockingWork.run { currentWindowFrames(windowIDs) }) ?? [:]
+        // Live items changed meanwhile get no more captures. A listing, once asked for, still runs: `refresh` has
+        // started its wait for the next one.
+        guard generation == self.generation else { return [:] }
         var effects = listing.handle(.refresh(point: point, current: current, at: Date()))
-        // Live items turned off meanwhile get no more captures.
-        while !effects.isEmpty, generation == self.generation {
+        while !effects.isEmpty {
             switch effects.removeFirst() {
             case .list:
                 effects += listing.handle(.listed(await listWindows()))

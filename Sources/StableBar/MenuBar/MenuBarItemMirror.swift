@@ -11,14 +11,12 @@ final class MenuBarItemMirror {
     /// The copies, by `MenuBarItem.key`.
     private(set) var images: [String: MenuBarItemImage] = [:]
     @ObservationIgnored var references: [MenuBarItemReference] = [] {
-        didSet { if references != oldValue { schedule() } }
+        didSet { if references != oldValue { perform(refresh.handle(.itemsChanged(live: !references.isEmpty))) } }
     }
     @ObservationIgnored var items: () -> [MenuBarItem] = { [] }
     @ObservationIgnored private let readAttribute: @Sendable (String, AXUIElement) -> CFTypeRef?
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var refreshing = false
-    /// Counts `schedule` calls, so a refresh started before the live items changed doesn't publish.
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var refresh = MenuBarMirrorRefresh()
     @ObservationIgnored private var windows: [CGWindowID: SCWindow] = [:]
     @ObservationIgnored private var listing = MenuBarWindowListing()
 
@@ -26,35 +24,39 @@ final class MenuBarItemMirror {
         self.readAttribute = readAttribute
     }
 
-    private func schedule() {
-        generation += 1
-        timer?.invalidate()
-        timer = nil
-        guard !references.isEmpty else {
-            images = [:]
-            return
+    private func perform(_ effects: [MenuBarMirrorRefresh.Effect], copied: [String: MenuBarItemImage] = [:]) {
+        for effect in effects {
+            switch effect {
+            case .startTimer:
+                timer?.invalidate()
+                let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.due() }
+                }
+                timer.tolerance = 0.5
+                self.timer = timer
+                RunLoop.main.add(timer, forMode: .common)
+                due()
+            case .stopTimer:
+                timer?.invalidate()
+                timer = nil
+            case .clearImages:
+                images = [:]
+            case .copy:
+                Task {
+                    let images = await copies()
+                    perform(refresh.handle(.copied), copied: images)
+                }
+            case .publish:
+                if copied != images { images = copied }
+            }
         }
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
-        timer.tolerance = 0.5
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
-        refresh()
     }
 
-    private func refresh() {
-        guard !refreshing, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
-        refreshing = true
-        let generation = generation
-        Task {
-            let images = await copies(for: generation)
-            refreshing = false
-            if generation == self.generation, images != self.images { self.images = images }
-        }
+    private func due() {
+        perform(refresh.handle(.due(displayAwake: CGDisplayIsAsleep(CGMainDisplayID()) == 0)))
     }
 
-    private func copies(for generation: Int) async -> [String: MenuBarItemImage] {
+    private func copies() async -> [String: MenuBarItemImage] {
         let targets = items().filter { item in references.contains { $0.matches(item) } }.map { Target(key: $0.key, element: $0.entry.element) }
         guard !targets.isEmpty, CGPreflightScreenCaptureAccess(),
               let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier
@@ -76,16 +78,16 @@ final class MenuBarItemMirror {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         let windowIDs = listing.windows.map(\.id)
         let current = (try? await BlockingWork.run { currentWindowFrames(windowIDs) }) ?? [:]
-        // Live items changed meanwhile get no more captures. A listing, once asked for, still runs: `refresh` has
-        // started its wait for the next one.
-        guard generation == self.generation else { return [:] }
+        // Live items changed meanwhile get no more captures. A listing, once asked for, still runs: asking started
+        // its wait for the next one.
+        guard refresh.copiesCurrentItems else { return [:] }
         var effects = listing.handle(.refresh(point: point, current: current, at: Date()))
         while !effects.isEmpty {
             switch effects.removeFirst() {
             case .list:
                 effects += listing.handle(.listed(await listWindows()))
             case .capture(let ids):
-                for window in ids.compactMap({ windows[$0] }) where generation == self.generation {
+                for window in ids.compactMap({ windows[$0] }) where refresh.copiesCurrentItems {
                     guard let images = await capture(drawn, in: window) else {
                         effects += listing.handle(.captureFailed)
                         break

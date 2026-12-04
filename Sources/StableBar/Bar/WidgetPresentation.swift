@@ -61,7 +61,8 @@ final class WidgetPresentation {
     /// Shows the `temporary` of a new output for its duration. `output` numbers the output, so the
     /// same output applied again changes nothing. An output without one, or with the same one while
     /// it shows, lets the current one run out. With an `animation`, the fields come and go with it.
-    func show(_ next: TemporaryOutput?, output: Int, animation: WidgetAnimation? = nil) {
+    /// `expired` runs once the fields are gone, so the widget's presence can follow.
+    func show(_ next: TemporaryOutput?, output: Int, animation: WidgetAnimation? = nil, expired: (@MainActor () -> Void)? = nil) {
         guard output != shownOutput else { return }
         shownOutput = output
         guard let next, next != temporary else { return }
@@ -74,6 +75,7 @@ final class WidgetPresentation {
             guard !Task.isCancelled, let self else { return }
             temporary = nil
             setTemporaryFields(nil, animation: animation)
+            expired?()
         }
     }
 

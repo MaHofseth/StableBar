@@ -166,6 +166,16 @@ final class BarPresentation {
         let usesMode = entry.staticUsesMode || outputUsesMode || overrides.widgets[widget.id]?.usesModeStates == true
         let animation = ownOutput?.animation ?? widget.animation ?? configuration.bar.animation
         let states = widgetDataStates(ownOutput, widget: widget, providers: configuration.providers)
+        // `hidden` below reads the temporary fields, so they go in first.
+        // A widget turned off has no script; its output number stays, so the parked script's last
+        // `temporary`, shown already, doesn't show again when the widget comes back.
+        if let script {
+            presentations[widget.id]?.show(script.output.temporary, output: script.outputNumber,
+                                           animation: reduceMotion ? nil : animation) { [weak self, weak script] in
+                guard let script else { return }
+                self?.scriptDidUpdate(script)
+            }
+        }
         var screenStyles: [String: ResolvedWidgetStyle] = [:]
         if !entry.screenEntries.isEmpty {
             screenStyles.reserveCapacity(entry.screenEntries.count)
@@ -186,12 +196,6 @@ final class BarPresentation {
                                          display: ownOutput?.display,
                                          visibility: visibilityAnimation(widget.transition ?? configuration.bar.motion.transition, animation: animation,
                                                                          reduceMotion: reduceMotion))
-        // A widget turned off has no script; its output number stays, so the parked script's last
-        // `temporary`, shown already, doesn't show again when the widget comes back.
-        if let script {
-            presentations[widget.id]?.show(script.output.temporary, output: script.outputNumber,
-                                           animation: reduceMotion ? nil : animation)
-        }
     }
 
     /// Resolves every widget's style and presence and the bar's style from the configuration and the

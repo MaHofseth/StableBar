@@ -80,9 +80,43 @@ import Testing
     let firstUTC = utc.label(output: nil, activeApp: nil, date: instant)
     let secondUTC = utc.label(output: nil, activeApp: nil, date: instant)
     let firstTokyo = tokyo.label(output: nil, activeApp: nil, date: instant)
+    // Formatters built like the cache's, so the user's locale and calendar don't matter.
+    func formatted(_ pattern: String, in zone: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = pattern
+        formatter.timeZone = TimeZone(identifier: zone)
+        return formatter.string(from: instant)
+    }
     #expect(firstUTC == secondUTC)
-    #expect(firstUTC.text == "2023-11-14 22:13:20")
-    #expect(firstUTC.fields["date"] == "2023-11-14")
-    #expect(firstUTC.fields["time"] == "22:13:20")
-    #expect(firstTokyo.text == "2023-11-15 07:13:20")
+    #expect(firstUTC.text == formatted("yyyy-MM-dd HH:mm:ss", in: "UTC"))
+    #expect(firstUTC.fields["date"] == formatted("yyyy-MM-dd", in: "UTC"))
+    #expect(firstUTC.fields["time"] == formatted("HH:mm:ss", in: "UTC"))
+    #expect(firstTokyo.text == formatted("yyyy-MM-dd HH:mm:ss", in: "Asia/Tokyo"))
+    #expect(firstTokyo.text != firstUTC.text)
+}
+
+@Test @MainActor func temporaryTextShowsAnEmptyScriptWidgetUntilItRunsOut() async throws {
+    let json = #"""
+    {"widgets":[{"id":"a","type":"script","command":"true","position":"left"}]}
+    """#
+    let store = BarStore(configurationURL: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+    store.configuration = try JSONDecoder().decode(Configuration.self, from: Data(json.utf8))
+    let a = ScriptWidget()
+    store.widgetScripts.scripts = ["a": a]
+    store.barPresentation.preparePresentations()
+    defer { store.stop() }
+    let presentation = try #require(store.barPresentation.presentations["a"])
+    let clock = TestClock()
+    presentation.clock = clock
+
+    try a.accept(ScriptOutput.read(Data(#"{"text":""}"#.utf8)))
+    #expect(presentation.hidden)
+    try a.accept(ScriptOutput.read(Data(#"{"text":"","temporary":{"fields":{"text":"Saved"},"duration":1}}"#.utf8)))
+    #expect(presentation.temporaryFields == ["text": "Saved"])
+    #expect(!presentation.hidden)
+
+    try await clock.waitForSleepers()
+    clock.advance(by: .seconds(1))
+    try await awaitCondition { presentation.temporaryFields == nil }
+    #expect(presentation.hidden)
 }

@@ -25,19 +25,10 @@ final class DockBadges {
             guard isWatching != oldValue else { return }
             task?.cancel()
             task = isWatching ? Task { [weak self] in
-                var bundleIDs: [URL: String] = [:]
                 while !Task.isCancelled {
-                    let cached = bundleIDs
-                    let result = try? await BlockingWork.run {
-                        var updated = cached
-                        let labels = readDockBadges(bundleIDs: &updated)
-                        return (labels, updated)
-                    }
+                    let labels = (try? await BlockingWork.run { readDockBadges() }) ?? nil
                     guard !Task.isCancelled, let self else { return }
-                    if let (labels, updated) = result {
-                        bundleIDs = updated
-                        if let labels, labels != self.labels { self.labels = labels }
-                    }
+                    if let labels, labels != self.labels { self.labels = labels }
                     try? await Task.sleep(for: .seconds(5))
                 }
             } : nil
@@ -49,7 +40,7 @@ final class DockBadges {
 /// Reads each app's badge from the Dock's own tiles through Accessibility: macOS has no API for another app's badge.
 /// Nil when the Dock can't be read right now, which says nothing about its badges; without Accessibility access
 /// there are none to show.
-private func readDockBadges(bundleIDs: inout [URL: String]) -> [String: String]? {
+private func readDockBadges() -> [String: String]? {
     struct Unreadable: Error {}
     /// An element's attribute, nil when it has none. Throws when the Dock doesn't answer.
     func value(_ name: String, of element: AXUIElement) throws -> CFTypeRef? {
@@ -73,17 +64,7 @@ private func readDockBadges(bundleIDs: inout [URL: String]) -> [String: String]?
         where try value(kAXRoleAttribute, of: list) as? String == kAXListRole {
             for tile in try children(of: list) where try value(kAXSubroleAttribute, of: tile) as? String == "AXApplicationDockItem" {
                 guard let label = try value("AXStatusLabel", of: tile) as? String, !label.isEmpty,
-                      let url = try value(kAXURLAttribute, of: tile) as? URL else { continue }
-                let id: String
-                if let cached = bundleIDs[url] {
-                    id = cached
-                } else if let resolved = Bundle(url: url)?.bundleIdentifier {
-                    if bundleIDs.count >= 256 { bundleIDs.removeAll(keepingCapacity: true) }
-                    bundleIDs[url] = resolved
-                    id = resolved
-                } else {
-                    continue
-                }
+                      let url = try value(kAXURLAttribute, of: tile) as? URL, let id = Bundle(url: url)?.bundleIdentifier else { continue }
                 labels[id] = label
             }
         }

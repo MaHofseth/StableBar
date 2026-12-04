@@ -48,13 +48,13 @@ final class MenuBarItemMirror {
         refreshing = true
         let generation = generation
         Task {
-            let images = await copies()
+            let images = await copies(for: generation)
             refreshing = false
             if generation == self.generation, images != self.images { self.images = images }
         }
     }
 
-    private func copies() async -> [String: MenuBarItemImage] {
+    private func copies(for generation: Int) async -> [String: MenuBarItemImage] {
         let targets = items().filter { item in references.contains { $0.matches(item) } }.map { Target(key: $0.key, element: $0.entry.element) }
         guard !targets.isEmpty, CGPreflightScreenCaptureAccess(),
               let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier
@@ -77,12 +77,13 @@ final class MenuBarItemMirror {
         let windowIDs = listing.windows.map(\.id)
         let current = (try? await BlockingWork.run { currentWindowFrames(windowIDs) }) ?? [:]
         var effects = listing.handle(.refresh(point: point, current: current, at: Date()))
-        while !effects.isEmpty {
+        // Live items turned off meanwhile get no more captures.
+        while !effects.isEmpty, generation == self.generation {
             switch effects.removeFirst() {
             case .list:
                 effects += listing.handle(.listed(await listWindows()))
             case .capture(let ids):
-                for window in ids.compactMap({ windows[$0] }) {
+                for window in ids.compactMap({ windows[$0] }) where generation == self.generation {
                     guard let images = await capture(drawn, in: window) else {
                         effects += listing.handle(.captureFailed)
                         break
